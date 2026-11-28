@@ -22,8 +22,20 @@ bot_task = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Lifecycle manager untuk menjalankan bot Telegram di background polling."""
+    """Lifecycle manager untuk menjalankan auto-ingest startup dan Telegram bot polling."""
     global bot_task
+
+    # 1. Jalankan ingestion dokumen PDF ke ChromaDB saat startup (idempoten)
+    try:
+        docs_dir = os.getenv("DOCS_DIR", "docs")
+        chroma_path = os.getenv("CHROMA_PATH", "data/chroma")
+        logger.info(f"Menjalankan auto-ingest dokumen PDF saat startup ({docs_dir} -> {chroma_path})...")
+        count = ingest_documents(docs_dir=docs_dir, chroma_path=chroma_path)
+        logger.info(f"Auto-ingest selesai: {count} chunks terindeks.")
+    except Exception as e:
+        logger.error(f"Auto-ingest saat startup mengalami kendala: {e}", exc_info=True)
+
+    # 2. Jalankan polling Telegram bot jika token tersedia
     telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
     if telegram_token and telegram_token != "YOUR_TELEGRAM_BOT_TOKEN_HERE":
         logger.info("Memulai Telegram Bot polling task...")
@@ -67,9 +79,9 @@ async def health_check():
 
 @app.post("/ingest", response_model=IngestResponse, tags=["RAG"])
 async def trigger_ingest(background_tasks: BackgroundTasks):
-    """Endpoint untuk memicu proses ingestion dokumen PDF ke ChromaDB."""
+    """Endpoint untuk memicu proses ingestion dokumen PDF ke ChromaDB secara idempoten."""
     docs_dir = os.getenv("DOCS_DIR", "docs")
-    chroma_path = os.getenv("CHROMA_PATH", "chroma_data")
+    chroma_path = os.getenv("CHROMA_PATH", "data/chroma")
     
     background_tasks.add_task(ingest_documents, docs_dir=docs_dir, chroma_path=chroma_path)
     return IngestResponse(
