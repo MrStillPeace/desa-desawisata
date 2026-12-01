@@ -43,19 +43,19 @@ flowchart LR
     P --> UC09
 
     %% Relasi AI Agent
-    UC02 <-- AI
-    UC03 <-- AI
-    UC04 <-- AI
-    UC05 <-- AI
-    UC06 <-- AI
-    UC07 <-- AI
-    UC08 <-- AI
+    AI --> UC02
+    AI --> UC03
+    AI --> UC04
+    AI --> UC05
+    AI --> UC06
+    AI --> UC07
+    AI --> UC08
 
     %% Include & Extend
-    UC05 -. "<<include>>" .-> UC04
-    UC05 -. "<<include>>" .-> UC02
-    UC06 -. "<<include>>" .-> UC02
-    UC07 -. "<<extend>>" .-> UC02
+    UC05 -.->|"<<include>>"| UC04
+    UC05 -.->|"<<include>>"| UC02
+    UC06 -.->|"<<include>>"| UC02
+    UC07 -.->|"<<extend>>"| UC02
 ```
 
 ### Ringkasan Aktor & Use Case
