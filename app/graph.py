@@ -4,17 +4,18 @@ Menghubungkan RAG (cari_dokumen) dengan Database PostgreSQL (query_data, hitung_
 serta Open-Meteo (cek_cuaca) menggunakan MemorySaver berbasis chat_id.
 """
 
+from pathlib import Path
 from typing import Annotated, Any, Dict, List, Optional
 import os
 import logging
 from dotenv import load_dotenv
 from typing_extensions import TypedDict
 
-load_dotenv()
+# Pastikan .env di root proyek selalu dimuat (termasuk saat uvicorn --reload)
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-# Ubah baris import ChatOpenAI menjadi:
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -24,7 +25,6 @@ from app.tools import get_all_tools
 
 logger = logging.getLogger(__name__)
 
-# System Prompt terstruktur agar agent konsisten menggabungkan RAG + DB + Sitasi
 SYSTEM_PROMPT = """Kamu adalah asisten virtual resmi **Desa Wisata Lembah Asri** di Telegram.
 Tugasmu membantu wisatawan dan pengelola desa dengan informasi yang akurat, ramah, ringkas, dan terpercaya.
 
@@ -57,21 +57,26 @@ Pilih tool yang tepat sesuai kebutuhan pertanyaan pengguna:
 - **Jangan Mengarang:** Jika paket wisata atau fasilitas yang ditanyakan tidak ada di dokumen maupun database (contoh: *rafting* atau *paralayang*), sampaikan dengan jujur bahwa layanan tersebut tidak tersedia, lalu sebutkan daftar opsi/paket yang benar-benar tersedia di dokumen beserta sitasinya.
 """
 
+
 class AgentState(TypedDict):
     """State percakapan LangGraph."""
     messages: Annotated[List[BaseMessage], add_messages]
 
 
-def _build_llm() -> ChatGoogleGenerativeAI:
-    """Inisialisasi native Gemini LLM client dari environment variables."""
-    model_name = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
-    api_key = os.getenv("LLM_API_KEY") or os.getenv("GOOGLE_API_KEY")
+def _build_llm() -> ChatOpenAI:
+    """Inisialisasi DeepSeek LLM client melalui endpoint OpenAI-compatible."""
+    model_name = os.getenv("LLM_MODEL", "deepseek-chat")
+    api_key = os.getenv("LLM_API_KEY") or os.getenv("DEEPSEEK_API_KEY")
+    base_url = os.getenv("LLM_BASE_URL", "https://api.deepseek.com")
 
-    return ChatGoogleGenerativeAI(
+    return ChatOpenAI(
         model=model_name,
-        google_api_key=api_key,
-        max_retries=1,
-        timeout=30,
+        api_key=api_key,
+        base_url=base_url,
+        temperature=0.1,
+        max_retries=2,
+        timeout=60,
+        use_responses_api=False,
     )
 
 
@@ -99,12 +104,12 @@ def create_graph(checkpointer: Optional[Any] = None):
     return workflow.compile(checkpointer=memory)
 
 
-# Instance global graph & memory agar state per chat_id tetap tersimpan selama app berjalan
 memory_saver = MemorySaver()
 graph = create_graph(checkpointer=memory_saver)
 
+
 def _extract_text(content: Any) -> str:
-    """Mengekstrak teks bersih dari AIMessage.content (baik str maupun list block Gemini)."""
+    """Mengekstrak teks bersih dari AIMessage.content."""
     if isinstance(content, str):
         return content.strip()
     if isinstance(content, list):
@@ -118,10 +123,7 @@ def _extract_text(content: Any) -> str:
 
 
 async def process_message(user_input: str, thread_id: str = "default") -> str:
-    """
-    Memproses pesan pengguna melalui LangGraph agent secara asinkron.
-    Dipanggil langsung oleh handler Telegram di app/bot.py.
-    """
+    """Memproses pesan pengguna melalui LangGraph agent secara asinkron (Telegram)."""
     config = {"configurable": {"thread_id": str(thread_id)}}
     result = await graph.ainvoke(
         {"messages": [HumanMessage(content=user_input)]},
