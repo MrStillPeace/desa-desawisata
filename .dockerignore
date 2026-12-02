@@ -1,0 +1,15 @@
+.git/
+.gitignore
+.vscode/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+data/chroma/
+data/test_chroma/
+data/test_eval_chroma/
+Dockerfile
+docker-compose.yml

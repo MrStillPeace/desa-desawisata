@@ -7,7 +7,7 @@ import chromadb
 from langchain_core.tools import tool
 
 from app.ingest import get_embedding_function, ingest_documents
-from app.weather import get_weather_forecast
+from app.weather import cek_cuaca_kegiatan
 from app.db_tools import (
     query_data,
     hitung_harga,
@@ -98,30 +98,22 @@ def cari_dokumen(query: str) -> str:
 
 
 @tool
-def cek_cuaca(hari_atau_tanggal: str = "hari_ini", paket: Optional[str] = None) -> Dict[str, Any]:
+def cek_cuaca(tanggal: str, paket: Optional[str] = None) -> Dict[str, Any]:
     """
-    Mengecek perkiraan cuaca di kawasan Desa Wisata Lembah Asri (-6.83, 107.62) menggunakan Open-Meteo API.
-    Jika paket wisata disebutkan, informasi jam kegiatan paket juga disertakan.
+    Mengecek prakiraan cuaca per jam di Desa Wisata Lembah Asri (-6.83, 107.62) dari Open-Meteo.
+
+    Args:
+        tanggal: Tanggal kunjungan format YYYY-MM-DD (contoh '2026-11-21'),
+                 atau kata relatif 'hari ini' / 'besok' / 'lusa'.
+        paket: Kode (mis. 'PK05') atau nama paket wisata (mis. 'Tubing', 'Jelajah Sawah').
+               Jika diisi, jam kegiatan diambil dari tabel paket_wisata dan cuaca hanya
+               ditampilkan untuk jam kegiatan tersebut. Kosongkan jika tidak ada paket.
+
+    Hasil berisi 'jawaban' (ringkasan per jam: suhu, peluang hujan, kondisi + sumber Open-Meteo),
+    'status' ('ok' | 'ditolak' | 'error'), serta 'sarankan_pindah' bila peluang hujan >= 70%
+    pada paket luar ruang. Trekking Curug Lembah ditolak otomatis pada 1 Des - 28 Feb.
     """
-    days = 1
-    if hari_atau_tanggal in ["besok", "mingguan"]:
-        days = 3 if hari_atau_tanggal == "besok" else 7
-
-    weather_data = get_weather_forecast(days=days)
-
-    # Tambahkan jam kegiatan jika ada info paket
-    if paket:
-        paket_info = get_paket_info(paket)
-        if paket_info:
-            weather_data["paket_terkait"] = {
-                "nama": paket_info.get("nama"),
-                "jam_mulai": paket_info.get("jam_mulai"),
-                "jam_selesai": paket_info.get("jam_selesai"),
-                "luar_ruang": paket_info.get("luar_ruang"),
-            }
-
-    weather_data["sumber"] = "Open-Meteo Forecast API"
-    return weather_data
+    return cek_cuaca_kegiatan(tanggal=tanggal, paket=paket, paket_lookup=get_paket_info)
 
 
 def get_all_tools() -> List[Any]:

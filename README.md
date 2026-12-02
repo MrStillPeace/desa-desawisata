@@ -2,7 +2,7 @@
 
 AI Assistant Bot Telegram untuk **Desa Wisata Lembah Asri**.
 
-> **Status Proyek Saat Ini**: Seluruh modul utama telah selesai diimplementasikan dan terintegrasi penuh, mencakup **Database & Transactional Tools (PostgreSQL)**, **RAG Dokumen PDF Resmi (ChromaDB)**, **Integrasi Prakiraan Cuaca (Open-Meteo)**, **Orkestrasi Agent LangGraph (Google Gemini + MemorySaver)**, **Runner FastAPI & Bot Telegram**, serta **Skrip Evaluasi End-to-End (`Q01`–`Q13`)**.
+> **Status Proyek**: Seluruh modul utama sudah diimplementasikan dan terintegrasi: **Database & Transactional Tools (PostgreSQL)**, **RAG Dokumen PDF Resmi (ChromaDB)**, **Prakiraan Cuaca per Jam (Open-Meteo)**, **Orkestrasi Agent LangGraph (LLM OpenAI-compatible + MemorySaver)**, **FastAPI & Bot Telegram**, **Docker Compose (postgres + app)**, serta **Skrip Evaluasi (`Q01`–`Q13`)**.
 
 ## Status Modul
 
@@ -11,198 +11,172 @@ AI Assistant Bot Telegram untuk **Desa Wisata Lembah Asri**.
 | Database & Seed PostgreSQL | `docker-compose.yml`, `data/seed.sql` | Selesai |
 | Koneksi Database | `db/__init__.py`, `db/connection.py` | Selesai |
 | Transactional & DB Tools | `app/db_tools.py` | Selesai |
-| Unit & Integration Tests (DB) | `tests/test_db_tools.py` | Selesai |
 | Ingestion & RAG Dokumen PDF | `app/ingest.py`, `app/tools.py` | Selesai |
-| Prakiraan Cuaca Open-Meteo | `app/weather.py`, `app/tools.py` | Selesai |
+| Prakiraan Cuaca Open-Meteo | `app/weather.py`, `app/tools.py` | Selesai (wajib a–c + opsional d–g) |
 | Agent Graph, Bot Telegram & API | `app/graph.py`, `app/bot.py`, `app/main.py` | Selesai |
-| Evaluasi End-to-End (13 Skenario) | `eval/eval_runner.py`, `eval/qa_eval.csv` | Selesai |
+| Containerisasi | `Dockerfile`, `docker-compose.yml`, `.dockerignore` | Selesai |
+| Tes & Evaluasi (13 Skenario) | `tests/`, `eval/eval_runner.py`, `eval/qa_eval.csv` | Selesai |
 
-## Fitur Lengkap Sistem
+## Arsitektur Singkat
 
-### 1. Koneksi Database (`db/connection.py`)
-- `get_db_cursor(commit=False)`: context manager koneksi `psycopg2` dengan `RealDictCursor` menggunakan `DATABASE_URL` dari `.env` (otomatis `commit` saat `commit=True`, `rollback` saat read-only atau terjadi exception).
-- `check_db_health() -> bool`: pengecekan koneksi ke PostgreSQL melalui query `SELECT 1 AS ok;`.
+```mermaid
+flowchart LR
+    U["Pengguna Telegram"] --> B["app/bot.py"]
+    B --> G["app/graph.py (LangGraph + MemorySaver)"]
+    G --> T1["cari_dokumen (ChromaDB)"]
+    G --> T2["query_data / hitung_harga / booking (PostgreSQL)"]
+    G --> T3["cek_cuaca (Open-Meteo)"]
+    T3 --> T2
+```
 
-### 2. Helper & Transactional Tools (`app/db_tools.py`)
-- `get_paket_info(paket_kode_atau_nama: str)`: helper parameterized untuk mengambil detail paket wisata (termasuk `jam_mulai`, `jam_selesai`, dan `luar_ruang`) guna kebutuhan modul prakiraan cuaca.
-- `query_data` (`@tool`) & `run_query_data`: menjalankan 3 parameterized query read-only:
-  - `homestay_kosong`: mencari homestay tersedia berdasarkan `checkin`, `checkout`, dan `jumlah_tamu` (mengabaikan booking berstatus `'cancelled'`, diurutkan dari `harga_per_malam` termurah).
-  - `status_booking`: melihat detail booking berdasarkan `kode` (mis. `BK-094`).
-  - `rekap_bulanan`: rekap jumlah booking dan total rupiah per status berdasarkan `tahun` dan `bulan` check-in.
-- `hitung_harga` (`@tool`), `run_hitung_harga` & `hitung_total_harga_murni`: menghitung biaya secara deterministik dengan rumus:
-  `total_harga = (jumlah_malam * harga_per_malam) + (harga_per_orang * jumlah_tamu)`
-  Mendukung input `jumlah_malam` langsung maupun pasangan `tgl_checkin` + `tgl_checkout`, serta pencarian homestay/paket berdasarkan kode (`HS05`, `PK02`) atau nama.
-- `booking` (`@tool`), `run_booking` & `hitung_persen_pengembalian_dp`:
-  - **Mode `create`**: validasi `jumlah_tamu <= kapasitas`, anti bentrok tanggal pada booking berstatus `'booked'`, penguncian tabel saat transaksi, pembuatan kode urut baru (`BK-101`, `BK-102`, ...), penyimpanan status `'booked'`, serta pengingat DP 30% maksimal dalam 24 jam.
-  - **Mode `cancel`**: validasi booking berstatus `'booked'`, mengubah status menjadi `'cancelled'`, dan menghitung pengembalian DP terhadap `REFERENCE_DATE` (`2026-11-17`):
-    - `>= 7` hari sebelum check-in: **100%**
-    - `3–6` hari sebelum check-in: **50%**
-    - `< 3` hari sebelum check-in: **0%**
-- `get_db_tools()`: mengembalikan daftar LangChain tools `[query_data, hitung_harga, booking]`.
+## Fitur
 
-### 3. RAG Dokumen Resmi & Prakiraan Cuaca (`app/ingest.py`, `app/weather.py`, `app/tools.py`)
-- **Ingestion PDF (`app/ingest.py`)**:
-  - `ingest_documents()`: membaca seluruh dokumen PDF resmi di folder `docs/` menggunakan `pypdf`, memecah teks per halaman menjadi potongan (*chunks*), dan menyimpannya ke vector store lokal **ChromaDB** (`data/chroma`, collection `lembah_asri_docs`) secara idempotent.
-- **Tool Pencarian Dokumen (`cari_dokumen` di `app/tools.py`)**:
-  - Melakukan pencarian semantik di ChromaDB untuk profil desa, daftar & harga paket wisata, syarat usia minimal, jam operasional, fasilitas umum, tata tertib, aturan DP, serta kebijakan pembatalan.
-  - Mengembalikan potongan teks beserta metadata judul dokumen dan nomor halaman agar setiap jawaban berbasis dokumen selalu menyertakan sitasi baku: `Sumber: <judul>, hal. <n>`.
-- **Prakiraan Cuaca (`app/weather.py` & `cek_cuaca` di `app/tools.py`)**:
-  - Mengambil prakiraan cuaca Desa Wisata Lembah Asri secara real-time dari **Open-Meteo Forecast API**.
-  - Jika pengguna menyebut nama kegiatan/paket wisata (misalnya *tubing*), tool otomatis mengambil `jam_mulai` dan `jam_selesai` dari database melalui `get_paket_info(...)`, lalu menampilkan suhu serta peluang hujan pada jam kegiatan tersebut.
-- `get_all_tools()`: menggabungkan seluruh LangChain tools `[cari_dokumen, cek_cuaca, query_data, hitung_harga, booking]`.
+### 1. Database & Transaksi (`db/connection.py`, `app/db_tools.py`)
+- `get_db_cursor(commit=False)`: context manager `psycopg2` + `RealDictCursor` dari `DATABASE_URL`.
+- `query_data` (`@tool`): 3 query read-only terparameter sesuai `contoh_query.sql`:
+  - `homestay_kosong` (`checkin`, `checkout`, `jumlah_tamu`) — booking `cancelled` diabaikan, urut harga termurah.
+  - `status_booking` (`kode`, mis. `BK-094`).
+  - `rekap_bulanan` (`tahun`, `bulan`).
+- `hitung_harga` (`@tool`): `total = malam × harga_per_malam + harga_per_orang × jumlah_tamu`.
+- `booking` (`@tool`):
+  - `create`: validasi kapasitas & bentrok tanggal, kode baru `BK-101`, `BK-102`, …, pengingat DP 30% dalam 24 jam.
+  - `cancel`: status → `cancelled`, pengembalian DP terhadap `REFERENCE_DATE`: ≥ 7 hari **100%**, 3–6 hari **50%**, < 3 hari **0%**.
 
-### 4. Orkestrasi Agent LangGraph, FastAPI & Bot Telegram (`app/graph.py`, `app/bot.py`, `app/main.py`)
-- **LangGraph Agent (`app/graph.py`)**:
-  - Menghubungkan model **Google Gemini** (`ChatGoogleGenerativeAI` dari `langchain-google-genai`) dengan seluruh tools melalui `StateGraph` (`agent` <-> `tools` menggunakan `ToolNode` dan `tools_condition`).
-  - **Memori Percakapan Multi-Turn (`MemorySaver`)**: menyimpan riwayat percakapan berdasarkan `thread_id` (`str(chat_id)` dari Telegram) sehingga mendukung pertanyaan berantai seperti *"booking-kan yang paling murah"* setelah mengecek homestay kosong, atau *"batalkan booking tadi"*.
-  - **Integrasi RAG + Database & Anti-Halusinasi**: setiap pembuatan maupun pembatalan booking dipadukan dengan pencarian aturan resmi dari PDF, serta menolak dengan jujur apabila layanan/paket yang ditanyakan tidak tersedia (misalnya *rafting* atau *paralayang*).
-  - `_extract_text()`: membersihkan blok respons Gemini agar teks yang dikirim ke Telegram bersih tanpa metadata/signature mentah.
-- **FastAPI Runner & Telegram Bot (`app/main.py` & `app/bot.py`)**:
-  - `app/main.py`: menjalankan FastAPI beserta *lifespan* yang otomatis mengeksekusi `ingest_documents()` saat startup dan memulai polling bot Telegram di latar belakang.
-  - `app/bot.py`: menangani perintah `/start` (pesan sambutan), `/reset` (menghapus memori `MemorySaver` milik `chat_id` pengguna), dan seluruh pesan teks bebas melalui `process_message(...)`.
+### 2. RAG Dokumen Resmi (`app/ingest.py`, `cari_dokumen`)
+- Membaca 3 PDF di `docs/`, membersihkan header/nomor halaman, chunking 700/150, menyimpan ke ChromaDB (`lembah_asri_docs`) dengan metadata `judul` & `halaman`. Idempoten (tidak re-embedding bila indeks sudah ada).
+- Jawaban berbasis dokumen selalu diakhiri sitasi `Sumber: <judul>, hal. <n>`.
 
-## Struktur Direktori Saat Ini
+### 3. Prakiraan Cuaca (`app/weather.py`, `cek_cuaca`)
+Diturunkan dari file referensi resmi `contoh_open_meteo.py` (fungsi `ambil_prakiraan_per_jam`, `filter_jam_kegiatan`, `ringkas`, tabel kode `WMO`, konstanta `LAT/LON/TZ/BATAS_HARI` dipertahankan apa adanya).
+
+Tool: `cek_cuaca(tanggal: str, paket: Optional[str])` — `tanggal` format `YYYY-MM-DD` (atau `hari ini`/`besok`/`lusa`), `paket` berupa kode (`PK05`) atau nama (`Tubing`).
+
+| Poin "TUGAS TIM" | Implementasi |
+| --- | --- |
+| **a (wajib)** Ambil `jam_mulai`/`jam_selesai` dari `paket_wisata` | `get_paket_info()` (DB); fallback data paket statis jika DB tidak terjangkau |
+| **b (wajib)** `ambil_prakiraan_per_jam()` → `filter_jam_kegiatan()` | Satu tanggal (`start_date = end_date`), jam mulai s.d. sebelum jam selesai |
+| **c (wajib)** Jawaban per jam + sebut Open-Meteo | Field `jawaban`: suhu, peluang hujan, kondisi per jam + `Sumber: Open-Meteo Forecast API` |
+| **d (opsional)** Tolak tanggal lewat / > 15 hari | Acuan "hari ini" = `REFERENCE_DATE` (atau tanggal sistem jika kosong) |
+| **e (opsional)** Tolak Trekking (PK03) 1 Des – 28 Feb | Ditolak **tanpa** memanggil API |
+| **f (opsional)** Peluang hujan maks ≥ 70% pada paket luar ruang | `sarankan_pindah = true` + saran pindah jadwal / paket dalam ruang |
+| **g (opsional)** Tangani `requests.Timeout` / `requests.HTTPError` | Jawaban sopan dengan `status = "error"` |
+
+Contoh hasil untuk Q10 (*"Kalau tubing tanggal 21 November, cuacanya bagaimana?"*):
 
 ```text
-desawisata-guide/
+Prakiraan cuaca kegiatan Susur Sungai (Tubing) pada 2026-11-21 (13:00-15:00 WIB):
+- 13:00 WIB: 24.1°C, peluang hujan 55%, hujan ringan
+- 14:00 WIB: 23.8°C, peluang hujan 62%, hujan sedang
+Peluang hujan tertinggi: 62%; suhu 23.8°C - 24.1°C.
+Sumber: Open-Meteo Forecast API (open-meteo.com)
+```
+
+> Catatan: Open-Meteo memberi prakiraan berdasarkan tanggal nyata. Jika `REFERENCE_DATE` jauh dari tanggal hari ini yang sebenarnya, API bisa menolak tanggal tersebut (ditangani sebagai `status = "error"` yang sopan).
+
+### 4. Agent, FastAPI & Bot Telegram
+- `app/graph.py`: `StateGraph` (`agent` ↔ `tools`) dengan `ChatOpenAI` (endpoint OpenAI-compatible: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`) dan `MemorySaver` per `thread_id` = `chat_id` Telegram.
+- `app/main.py`: `GET /health`, `POST /ingest`, auto-ingest saat startup, dan polling bot Telegram di background.
+- `app/bot.py`: `/start` (sambutan), `/reset` (menghapus memori percakapan chat tersebut via `reset_thread_memory`), dan pesan teks bebas.
+
+## Struktur Direktori
+
+```text
+desa-desawisata/
 ├── app/
-│   ├── __init__.py
-│   ├── bot.py             # Handler bot Telegram (/start, /reset, pesan teks)
-│   ├── db_tools.py        # Helper & LangChain tools database/transaksi
-│   ├── graph.py           # Orkestrasi LangGraph Agent (Gemini + MemorySaver)
-│   ├── ingest.py          # Ingestion dokumen PDF ke ChromaDB
-│   ├── main.py            # Entrypoint FastAPI + lifecycle polling Telegram
-│   ├── tools.py           # Registrasi tools RAG, Cuaca, dan gabungan get_all_tools()
-│   └── weather.py         # Integrasi Open-Meteo Forecast API
-├── data/
-│   ├── chroma/            # Vector store ChromaDB (auto-generated saat ingest)
-│   └── seed.sql           # Skema & seed awal PostgreSQL (8 homestay, 5 paket, 100 booking)
-├── db/
-│   ├── __init__.py
-│   └── connection.py      # Context manager psycopg2 & health check
-├── docs/                  # Tempat dokumen PDF resmi desa wisata
-├── eval/
-│   ├── eval_runner.py     # Skrip evaluasi otomatis Tool-Level & Agent E2E
-│   └── qa_eval.csv        # 13 skenario evaluasi (Q01–Q13)
-├── tests/
-│   └── test_db_tools.py   # Pengujian koneksi DB, NFR-04, dan skenario Q06–Q12
+│   ├── bot.py          # Handler Telegram (/start, /reset, pesan teks)
+│   ├── db_tools.py     # Tools database: query_data, hitung_harga, booking
+│   ├── graph.py        # LangGraph agent + MemorySaver
+│   ├── ingest.py       # Ingestion PDF -> ChromaDB
+│   ├── main.py         # FastAPI + lifecycle bot polling
+│   ├── tools.py        # cari_dokumen, cek_cuaca, get_all_tools()
+│   └── weather.py      # Klien Open-Meteo + logika cek cuaca kegiatan
+├── data/seed.sql       # Skema & seed (8 homestay, 5 paket, 100 booking)
+├── db/connection.py    # Koneksi psycopg2 & health check
+├── docs/               # 3 PDF resmi Desa Wisata Lembah Asri
+├── eval/               # eval_runner.py & qa_eval.csv (Q01–Q13)
+├── tests/              # test_db_tools.py, test_rag.py, test_weather.py
+├── .dockerignore
 ├── .env.example
-├── .gitignore
-├── docker-compose.yml     # Service PostgreSQL 16 Alpine
-├── README.md
+├── docker-compose.yml  # service postgres + app
+├── Dockerfile
 └── requirements.txt
 ```
 
-## Cara Menjalankan & Menguji Modul Database
+## Cara Menjalankan
 
-### 1. Siapkan Environment Variable
-
-Salin `.env.example` menjadi `.env`:
+### 1. Siapkan `.env`
 
 ```bash
-cp .env.example .env
+cp .env.example .env      # Windows CMD: copy .env.example .env
 ```
 
-Nilai default untuk database lokal pada `.env`:
+Isi minimal `TELEGRAM_BOT_TOKEN`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`. Variabel lain sudah memiliki nilai default (lihat komentar di `.env.example`).
 
-```env
-# Database PostgreSQL
-POSTGRES_USER=app
-POSTGRES_PASSWORD=app
-POSTGRES_DB=desawisata
-DATABASE_URL=postgresql://app:app@localhost:5432/desawisata
-REFERENCE_DATE=2026-11-17
+### 2A. Jalankan Semua via Docker Compose (disarankan)
 
-# LLM Google Gemini (dari Google AI Studio)
-LLM_MODEL=gemini-3.5-flash-lite
-LLM_API_KEY=ISI_API_KEY_GOOGLE_AI_STUDIO_KAMU
-
-# Telegram Bot (dari @BotFather)
-TELEGRAM_BOT_TOKEN=ISI_TOKEN_BOT_TELEGRAM_KAMU
+```bash
+docker compose up -d --build
+docker compose logs -f app
 ```
 
-### 2. Instal Dependensi Python
+- `postgres`: PostgreSQL 16, otomatis mengimpor `data/seed.sql` saat volume masih baru.
+- `app`: FastAPI (port `8000`) + auto-ingest PDF ke volume `chroma_data` (`/data/chroma`) + polling bot Telegram. `DATABASE_URL` otomatis diarahkan ke host `postgres`.
+- Cek kesehatan: buka http://localhost:8000/health.
 
-Disarankan menggunakan virtual environment:
+Reset database ke kondisi awal (setelah simulasi booking):
+
+```bash
+docker compose down -v
+docker compose up -d --build
+```
+
+### 2B. Jalankan Lokal (tanpa container app)
 
 ```bash
 python -m venv .venv
-# Windows CMD:
-.venv\Scripts\activate
-# Windows PowerShell:
-# .\.venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
+.venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-```
 
-### 3. Jalankan PostgreSQL dengan Docker Compose
-
-Pastikan Docker Desktop sudah aktif, lalu jalankan service `postgres` (container akan otomatis mengimpor `data/seed.sql` saat volume masih baru):
-
-```bash
-docker compose up -d
-```
-
-Apabila ingin mereset isi database kembali ke kondisi awal (8 homestay, 5 paket wisata, 100 booking) setelah melakukan simulasi transaksi:
-```bash
-docker compose down -v
-docker compose up -d
-```
-
-### 4. Jalankan Server FastAPI & Bot Telegram
-
-```bash
+docker compose up -d postgres     # hanya database
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Saat aplikasi berhasil dijalankan:
+### 3. Coba di Telegram
 
-1. Terminal akan otomatis melakukan indexing dokumen PDF dari docs/ ke data/chroma (Auto-ingest selesai).
-2. Bot Telegram mulai aktif mendengarkan pesan (Bot Telegram sedang aktif mendengarkan pesan...).
-3. Buka aplikasi Telegram, cari username bot kamu, tekan Start (/start), lalu mulai ajukan pertanyaan:
-  a. Tanya Info Brosur (RAG + Sitasi): "Berapa harga paket Jelajah Sawah dan jam berapa kegiatannya?"
-  b. Cek Ketersediaan & Harga: "Berapa harga menginap 2 malam di Homestay Dahlia untuk 4 orang ditambah paket Belajar Membatik?"
-  c. Cek Prakiraan Cuaca: "Kalau tubing tanggal 21 November, cuacanya bagaimana?"
-  d. Alur Booking Multi-Turn:
-    1. "Tanggal 20–21 Desember 2026 ada homestay kosong untuk 5 orang?"
-    2. "Booking-kan yang paling murah atas nama Andi untuk 5 orang, tanpa paket."
-    3. "Batalkan booking tadi."
-  e. Reset Riwayat Percakapan: Kirim /reset untuk menghapus memori percakapan pada chat tersebut.
+1. RAG + sitasi: *"Berapa harga paket Jelajah Sawah dan jam berapa kegiatannya?"*
+2. Harga: *"Berapa harga menginap 2 malam di Homestay Dahlia untuk 4 orang ditambah paket Belajar Membatik?"*
+3. Cuaca: *"Kalau tubing tanggal 21 November, cuacanya bagaimana?"*
+4. Trekking musim hujan (ditolak tanpa API): *"Cuaca trekking tanggal 20 Desember gimana?"*
+5. Multi-turn booking:
+   1. *"Tanggal 20–21 Desember 2026 ada homestay kosong untuk 5 orang?"*
+   2. *"Booking-kan yang paling murah atas nama Andi untuk 5 orang, tanpa paket."*
+   3. *"Batalkan booking tadi."*
+6. `/reset` untuk menghapus memori percakapan.
 
-5. Jalankan Pengujian & Evaluasi Otomatis
-A. Unit & Integration Tests Modul Database
+### 4. Tes & Evaluasi
+
 ```bash
-python -m tests.test_db_tools
-```
-B. Evaluasi End-to-End LangGraph Agent (Q01–Q13)
-```bash
-python -m eval.eval_runner
+python -m tests.test_weather               # unit test cuaca (tanpa jaringan/DB; bisa juga via pytest)
+python -m tests.test_db_tools              # butuh PostgreSQL aktif
+python -m eval.eval_runner                 # evaluasi Q01–Q13 (butuh DB, LLM, internet)
 ```
 
+Di dalam container:
+
+```bash
+docker compose exec app python -m eval.eval_runner
+```
 
 ## Contoh Pemakaian untuk Rekan Tim
+
 ```python
-from db.connection import check_db_health
-from app.db_tools import get_paket_info, get_db_tools
-from app.tools import get_all_tools
+from app.weather import cek_cuaca_kegiatan
+from app.db_tools import get_paket_info
 from app.graph import process_message_sync, reset_thread_memory
 
-# Cek koneksi database
-assert check_db_health() is True
+hasil = cek_cuaca_kegiatan("2026-11-21", "Tubing", paket_lookup=get_paket_info)
+print(hasil["status"], hasil["jawaban"])
 
-# Ambil jam kegiatan & status luar_ruang untuk modul cuaca
-paket = get_paket_info("Susur Sungai (Tubing)")
-# -> {'kode': 'PK05', 'jam_mulai': '13:00', 'jam_selesai': '15:00', 'luar_ruang': True, ...}
-
-# Bind seluruh tools (RAG, Cuaca, DB) ke LLM / LangGraph
-all_tools = get_all_tools()  # [cari_dokumen, cek_cuaca, query_data, hitung_harga, booking]
-
-# Jalankan percakapan end-to-end dengan memori per thread_id
-jawaban = process_message_sync("Berapa harga paket Jelajah Sawah?", thread_id="user_01")
-print(jawaban)
-
-# Hapus memori percakapan untuk thread_id tertentu
+print(process_message_sync("Berapa harga paket Jelajah Sawah?", thread_id="user_01"))
 reset_thread_memory("user_01")
 ```

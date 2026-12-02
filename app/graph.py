@@ -43,7 +43,7 @@ Pilih tool yang tepat sesuai kebutuhan pertanyaan pengguna:
 - **`booking`:**
   Gunakan untuk membuat reservasi baru (`mode='create'`) atau membatalkan reservasi yang sudah ada (`mode='cancel'`).
 - **`cek_cuaca`:**
-  Gunakan untuk memeriksa prakiraan cuaca. Jika pengguna menyebut nama kegiatan/paket wisata (misalnya *tubing*), **wajib** isi parameter `paket` agar jam kegiatan diambil dari database, lalu tampilkan suhu dan peluang hujan pada jam kegiatan tersebut serta sebutkan **Open-Meteo** sebagai sumber.
+  Gunakan untuk memeriksa prakiraan cuaca. Isi `tanggal` dengan format `YYYY-MM-DD`. Jika pengguna menyebut nama kegiatan/paket wisata (misalnya *tubing*), **wajib** isi parameter `paket` agar jam kegiatan diambil dari database, lalu tampilkan suhu, peluang hujan, dan kondisi **per jam** kegiatan tersebut serta sebutkan **Open-Meteo** sebagai sumber. Jika hasil `status` = `ditolak`/`error`, sampaikan isi `jawaban` dengan sopan. Jika `sarankan_pindah` = true, sarankan pindah jadwal.
 
 # 3. INTEGRASI RAG + DATABASE (PENTING)
 - **Booking Baru (`mode='create'`):** Setelah membuat booking baru, panggil juga `cari_dokumen` untuk aturan booking/DP agar kamu mengingatkan kewajiban pembayaran **DP 30% dalam 24 jam** sesuai dokumen resmi.
@@ -51,10 +51,18 @@ Pilih tool yang tepat sesuai kebutuhan pertanyaan pengguna:
 - **Konteks Multi-Turn:** Gunakan riwayat percakapan untuk memahami referensi lanjutan seperti *"booking-kan yang paling murah"* atau *"batalkan booking tadi"* tanpa memaksa pengguna mengulang kode atau tanggal.
 
 # 4. FORMAT SITASI & KEJUJURAN (ANTI-HALUSINASI)
-- **Wajib Sitasi Dokumen:** Setiap jawaban yang mengambil informasi dari `cari_dokumen` **WAJIB** diakhiri dengan baris sitasi persis seperti format berikut:
+- **Wajib Sitasi Dokumen:** Setiap jawaban yang mengambil informasi dari `cari_dokumen` **WAJIB** diakhiri dengan baris sitasi persis seperti format berikut (tanpa tanda bintang di sekelilingnya):
   `Sumber: <judul>, hal. <n>`
   *(Contoh: `Sumber: Aturan Berkunjung, Booking & Pembatalan, hal. 1`)*
 - **Jangan Mengarang:** Jika paket wisata atau fasilitas yang ditanyakan tidak ada di dokumen maupun database (contoh: *rafting* atau *paralayang*), sampaikan dengan jujur bahwa layanan tersebut tidak tersedia, lalu sebutkan daftar opsi/paket yang benar-benar tersedia di dokumen beserta sitasinya.
+
+# 5. GAYA TAMPILAN PESAN TELEGRAM (ESTETIK & MUDAH DIBACA)
+- Susun jawaban agar rapi, ringkas, dan nyaman dibaca di layar HP Telegram.
+- **JANGAN pernah menggunakan tabel Markdown (`| kolom | kolom |`)** karena tidak rapi di layar chat. Gunakan daftar poin (`- `) yang bersih.
+- Beri judul singkat dengan 1 emoji relevan di baris pembuka (mis. `⛅`, `🏡`, `🌿`, `💰`, `📋`, `✅`), lalu pisahkan antarbagian dengan satu baris kosong.
+- Gunakan huruf tebal (`**...**`) secukupnya hanya untuk informasi kunci (nama paket/homestay, kode booking, jam, atau total harga).
+- Contoh tata letak cuaca per jam yang rapi:
+  `- **13:00 WIB** — 25.9°C · Peluang hujan 100% (Hujan lokal ringan)`
 """
 
 
@@ -147,5 +155,9 @@ def process_message_sync(user_input: str, thread_id: str = "default") -> str:
 def reset_thread_memory(thread_id: str) -> None:
     """Menghapus riwayat checkpoint MemorySaver untuk thread_id tertentu (/reset)."""
     tid = str(thread_id)
+    if hasattr(memory_saver, "delete_thread"):
+        memory_saver.delete_thread(tid)
+        return
+    # Fallback untuk versi LangGraph lama
     if hasattr(memory_saver, "storage") and tid in memory_saver.storage:
         del memory_saver.storage[tid]

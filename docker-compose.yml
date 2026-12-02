@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: desawisata-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
@@ -17,5 +18,33 @@ services:
       timeout: 5s
       retries: 10
 
+  app:
+    build: .
+    image: desawisata-guide:latest
+    container_name: desawisata-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Di dalam jaringan Docker, host database adalah nama service "postgres"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-desawisata}
+      DOCS_DIR: /app/docs
+      CHROMA_PATH: /data/chroma
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma_data:/data/chroma
+      - ./docs:/app/docs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
 volumes:
   postgres_data:
+  chroma_data:
