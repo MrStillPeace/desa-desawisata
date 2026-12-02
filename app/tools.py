@@ -4,10 +4,9 @@ from typing import Any, Dict, List, Optional, Set
 import os
 import logging
 import chromadb
-from chromadb.utils import embedding_functions
 from langchain_core.tools import tool
 
-from app.ingest import ingest_documents
+from app.ingest import get_embedding_function, ingest_documents
 from app.weather import get_weather_forecast
 from app.db_tools import (
     query_data,
@@ -36,14 +35,14 @@ def _get_vector_collection(
     """Mengambil atau menginisialisasi collection ChromaDB untuk dokumen Desa Wisata."""
     target_path = chroma_path or os.getenv("CHROMA_PATH", "data/chroma")
     client = chromadb.PersistentClient(path=target_path)
-    ef = embedding_functions.DefaultEmbeddingFunction()
+    ef = get_embedding_function()
     collection = client.get_or_create_collection(name=collection_name, embedding_function=ef)
-    
+
     # Auto-ingest jika collection masih kosong
     if collection.count() == 0:
         logger.info("ChromaDB collection kosong. Menjalankan auto-ingest...")
         ingest_documents(chroma_path=target_path, collection_name=collection_name)
-    
+
     return collection
 
 
@@ -53,12 +52,6 @@ def cari_dokumen(query: str) -> str:
     Mencari informasi dokumen/brosur resmi Desa Wisata Lembah Asri menggunakan RAG (ChromaDB).
     Gunakan tool ini untuk menjawab pertanyaan seputar aturan berkunjung, booking & pembatalan,
     profil desa, paket wisata, etika, fasilitas umum, dan FAQ.
-    
-    Args:
-        query: Pertanyaan atau kata kunci pencarian informasi desa wisata.
-        
-    Returns:
-        Potongan teks relevan dari dokumen resmi beserta metadata judul dan halaman.
     """
     try:
         collection = _get_vector_collection()
@@ -109,20 +102,13 @@ def cek_cuaca(hari_atau_tanggal: str = "hari_ini", paket: Optional[str] = None) 
     """
     Mengecek perkiraan cuaca di kawasan Desa Wisata Lembah Asri (-6.83, 107.62) menggunakan Open-Meteo API.
     Jika paket wisata disebutkan, informasi jam kegiatan paket juga disertakan.
-    
-    Args:
-        hari_atau_tanggal: 'hari_ini', 'besok', atau tanggal spesifik format YYYY-MM-DD.
-        paket: Kode (contoh 'PK05') atau nama paket (contoh 'Susur Sungai (Tubing)') jika ada.
-        
-    Returns:
-        Informasi suhu, peluang hujan, dan kondisi cuaca bersumber dari Open-Meteo.
     """
     days = 1
     if hari_atau_tanggal in ["besok", "mingguan"]:
         days = 3 if hari_atau_tanggal == "besok" else 7
 
     weather_data = get_weather_forecast(days=days)
-    
+
     # Tambahkan jam kegiatan jika ada info paket
     if paket:
         paket_info = get_paket_info(paket)
@@ -133,7 +119,7 @@ def cek_cuaca(hari_atau_tanggal: str = "hari_ini", paket: Optional[str] = None) 
                 "jam_selesai": paket_info.get("jam_selesai"),
                 "luar_ruang": paket_info.get("luar_ruang"),
             }
-            
+
     weather_data["sumber"] = "Open-Meteo Forecast API"
     return weather_data
 
